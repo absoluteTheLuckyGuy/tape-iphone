@@ -1,0 +1,36 @@
+name: Зібрати Tape для iPhone
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Збірка
+        run: |
+          set -eo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          APP=build/Payload/Tape.app
+          mkdir -p "$APP"
+          xcodebuild -version
+          if ! xcrun --sdk iphoneos swiftc -sdk "$SDK" -target arm64-apple-ios16.4 -swift-version 5 -O \
+              -parse-as-library -module-name Tape -o "$APP/Tape" app/Tape.swift 2>&1 | tee build.log; then
+            { echo '## Помилка збірки'; echo 'Скопіюй цей текст і надішли Claude:'; echo '```'; grep -A3 'error:' build.log | head -80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cp app/Info.plist app/Icon60x60@2x.png app/Icon60x60@3x.png "$APP/"
+          cp -R app/web "$APP/web"
+          printf 'APPL????' > "$APP/PkgInfo"
+          plutil -convert binary1 "$APP/Info.plist"
+          codesign --force --sign - "$APP"
+          (cd build && zip -qry ../Tape.ipa Payload)
+          echo 'Готово. Файл Tape-iPhone внизу цієї сторінки, у розділі Artifacts.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Tape-iPhone
+          path: Tape.ipa
+          if-no-files-found: error
