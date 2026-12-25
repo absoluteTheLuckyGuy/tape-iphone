@@ -1,0 +1,46 @@
+name: Перевірка
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    name: Джерела
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg)
+      - run: node check/live.js
+  simulator:
+    name: Запуск у симуляторі
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Зібрати, встановити, запустити
+        run: |
+          set -eo pipefail
+          APP=sim/Tape.app; mkdir -p "$APP"
+          xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target x86_64-apple-ios16.4-simulator \
+            -swift-version 5 -parse-as-library -module-name Tape -o "$APP/Tape" app/Tape.swift 2> warn.log || { cat warn.log; exit 1; }
+          cp app/Info.plist app/*.png "$APP/"; cp -R app/web "$APP/web"
+          codesign --force --sign - "$APP"
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name']][-1])")
+          xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b >/dev/null
+          xcrun simctl install "$DEV" "$APP"
+          (xcrun simctl launch --console-pty "$DEV" app.tape.player > console.log 2>&1 &) 
+          sleep 45
+          xcrun simctl io "$DEV" screenshot shot.png
+          ALIVE=$(xcrun simctl spawn "$DEV" launchctl list | grep -c app.tape.player || true)
+          CRASH=$(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -c '^Tape' || true)
+          DATA=$(xcrun simctl get_app_container "$DEV" app.tape.player data)
+          { echo "живий: $ALIVE, аварій: $CRASH"; echo "попереджень: $(grep -c 'warning:' warn.log || true)"; grep 'warning:' warn.log | sort -u | head -12; echo "файли: $(ls "$DATA/Documents")"; echo "консоль:"; head -c 1500 console.log; for f in ~/Library/Logs/DiagnosticReports/Tape*; do [ -f "$f" ] && head -c 2500 "$f"; done; } > report.txt || true
+          cat report.txt
+          python3 -c "print('::notice title=Симулятор::'+open('report.txt',errors='replace').read().replace('%','%25').replace('\r','').replace('\n','%0A'))"
+          test "$ALIVE" -ge 1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: simulator
+          path: shot.png

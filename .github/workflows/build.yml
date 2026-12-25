@@ -1,6 +1,7 @@
 name: Зібрати Tape для iPhone
 on:
   push:
+    paths: ["app/**", ".github/workflows/build.yml"]
   workflow_dispatch:
 permissions:
   contents: read
